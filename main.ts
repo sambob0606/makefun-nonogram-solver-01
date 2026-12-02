@@ -55,6 +55,7 @@ function makeScratch(puzzle) {
     fwdN: new Float64Array((K + 1) * (L + 1)),
     bwdN: new Float64Array((K + 1) * (L + 2)),
     postW: new Float64Array(L),
+    blockW: new Float64Array((K + 1) * (L + 1)),
   };
 }
 
@@ -478,11 +479,15 @@ function linePosterior(rawWeights, L, clue, out, sc) {
     const w = rawWeights[i];
     weights[i] = w === 0 || w === 1 ? w : Math.min(1 - 1e-4, Math.max(1e-4, w));
   }
-  const blockWeight = (s, e) => {
-    let w = 1;
-    for (let i = s; i < e; i++) w *= weights[i];
-    return w;
-  };
+  const bw = sc.blockW;
+  for (let j = 0; j < k; j++) {
+    const len = clue[j];
+    for (let s = 0; s + len <= L; s++) {
+      let w = 1;
+      for (let i = s; i < s + len; i++) w *= weights[i];
+      bw[j * W1 + s] = w;
+    }
+  }
   f[0] = 1;
   for (let i = 1; i <= L; i++) f[i] = f[i - 1] * (1 - weights[i - 1]);
   for (let j = 1; j <= k; j++) {
@@ -492,7 +497,7 @@ function linePosterior(rawWeights, L, clue, out, sc) {
       let n = f[j * W1 + i - 1] * (1 - weights[i - 1]);
       const s = i - len;
       if (s >= 0) {
-        const blockW = blockWeight(s, i);
+        const blockW = bw[(j - 1) * W1 + s];
         if (j === 1) n += f[s] * blockW;
         else if (s >= 1) n += f[(j - 1) * W1 + s - 1] * (1 - weights[s - 1]) * blockW;
       }
@@ -510,7 +515,7 @@ function linePosterior(rawWeights, L, clue, out, sc) {
       let n = b[j * W2 + i + 1] * (1 - weights[i]);
       const e = i + len;
       if (e <= L) {
-        const blockW = blockWeight(i, e);
+        const blockW = bw[j * W1 + i];
         if (j === k - 1) n += b[k * W2 + e] * blockW;
         else if (e < L) n += b[(j + 1) * W2 + e + 1] * (1 - weights[e]) * blockW;
       }
@@ -521,7 +526,7 @@ function linePosterior(rawWeights, L, clue, out, sc) {
   for (let j = 0; j < k; j++) {
     const len = clue[j];
     for (let s = 0; s + len <= L; s++) {
-      const blockW = blockWeight(s, s + len);
+      const blockW = bw[j * W1 + s];
       const left = j === 0 ? f[s] : s >= 1 ? f[j * W1 + s - 1] * (1 - weights[s - 1]) : 0;
       if (left === 0) continue;
       const e = s + len;
@@ -557,7 +562,7 @@ function runBP(puzzle, grid, sc, state) {
   }
   const wbuf = new Float64Array(Math.max(W, H));
   const post = new Float64Array(Math.max(W, H));
-  const DAMP = 0.4;
+  const DAMP = 0.6;
   for (let iter = 0; iter < 220; iter++) {
     let maxDelta = 0;
     for (let y = 0; y < H; y++) {
@@ -592,7 +597,7 @@ function runBP(puzzle, grid, sc, state) {
         colMsg[i] = nm;
       }
     }
-    if (maxDelta < 5e-4 || work > workCap) break;
+    if (maxDelta < 3e-3 || work > workCap) break;
   }
   const beliefs = new Float64Array(grid.length);
   for (let i = 0; i < grid.length; i++) {
@@ -711,12 +716,12 @@ const puzzles = ids.map((id) => ({
 // Work is budgeted in line solves across the whole set. A first pass gives
 // every puzzle a slice sized to its area; a second pass spends what is left
 // on the puzzles still open, smallest first.
-const TOTAL_WORK = 1200000;
+const TOTAL_WORK = 560000;
 const results = new Map();
 work = 0;
 for (const { id, puzzle } of puzzles) {
   const area = puzzle.width * puzzle.height;
-  const slice = area <= 700 ? 30000 : area <= 2600 ? 160000 : 320000;
+  const slice = area <= 700 ? 10000 : area <= 2600 ? 70000 : 190000;
   const cap = Math.min(work + slice, TOTAL_WORK);
   const r = solvePuzzle(puzzle, cap);
   results.set(id, r);
@@ -726,7 +731,7 @@ const open = puzzles
   .sort((a, b) => a.puzzle.width * a.puzzle.height - b.puzzle.width * b.puzzle.height);
 for (const { id, puzzle } of open) {
   if (work >= TOTAL_WORK) break;
-  const r = solvePuzzle(puzzle, TOTAL_WORK);
+  const r = solvePuzzle(puzzle, Math.min(work + 200000, TOTAL_WORK));
   if (r.solved) results.set(id, r);
 }
 
